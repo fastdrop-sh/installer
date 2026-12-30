@@ -221,10 +221,12 @@ if ($hasScoop) {
     $alreadyInstalled = $false
     try {
         $listOut = & scoop list fastdrop 2>$null | Out-String
+        $global:LASTEXITCODE = 0
         if ($listOut -match '(?i)\bfastdrop\b') {
             $alreadyInstalled = $true
         }
     } catch {
+        $global:LASTEXITCODE = 0
         $alreadyInstalled = $false
     }
 

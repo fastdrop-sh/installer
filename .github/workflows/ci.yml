@@ -217,7 +217,11 @@ jobs:
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Fastdrop.lnk"
           if (Test-Path -LiteralPath $shortcut) { throw "Start Menu shortcut still exists: $shortcut" }
           $scoopList = (& scoop list fastdrop 2>$null | Out-String)
+          $global:LASTEXITCODE = 0
           if ($scoopList -match '(?i)\bfastdrop\b') { throw "Scoop fastdrop still installed" }
+          if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE "scoop\apps\fastdrop\current")) {
+            throw "Scoop fastdrop app dir still exists"
+          }
 
       - name: Test uninstall.sh under Windows Git Bash removes .zip install and data dir
         shell: bash

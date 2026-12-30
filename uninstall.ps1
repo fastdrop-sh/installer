@@ -167,6 +167,7 @@ if (Get-Command scoop -ErrorAction SilentlyContinue) {
     $scoopVersion = ""
     try {
         $listOut = (& scoop list fastdrop 2>$null | Out-String)
+        $global:LASTEXITCODE = 0
         if ($listOut -match '(?im)^\s*fastdrop\s+([^\s]+)') {
             $scoopFound = $true
             $scoopVersion = $Matches[1]
@@ -174,6 +175,7 @@ if (Get-Command scoop -ErrorAction SilentlyContinue) {
             $scoopFound = $true
         }
     } catch {
+        $global:LASTEXITCODE = 0
         $scoopFound = $false
     }
 
