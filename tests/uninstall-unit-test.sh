@@ -135,7 +135,7 @@ EOF
         deb)
             cat > "$stub_dir/dpkg-query" <<'EOF'
 #!/bin/sh
-case "$4" in
+case "$3" in
     fastdrop) printf 'install ok installed\t0.1.0\n' ;;
     fastdrop-gui) printf 'install ok installed\t0.0.9\n' ;;
     *) exit 1 ;;
