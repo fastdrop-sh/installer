@@ -120,7 +120,10 @@ assert_contains "--yes --delete-data confirms deletion" "Deleted application dat
 
 # 7. Linux package manager detection (deb including legacy fastdrop-gui, rpm, pacman) + XDG_DATA_HOME default
 check_linux_uninstall() {
-    local family="$1" stub_dir="$WORK_DIR/u-lin-${family}" stub_log="$WORK_DIR/u-lin-${family}.log" xdg_dir="$WORK_DIR/u-xdg-${family}"
+    local family="$1"
+    local stub_dir="$WORK_DIR/u-lin-${family}"
+    local stub_log="$WORK_DIR/u-lin-${family}.log"
+    local xdg_dir="$WORK_DIR/u-xdg-${family}"
     mkdir -p "$stub_dir" "$xdg_dir/sh.fastdrop"
     cat > "$stub_dir/sudo" <<'EOF'
 #!/bin/sh
