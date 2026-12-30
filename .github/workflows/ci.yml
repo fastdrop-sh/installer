@@ -1,0 +1,174 @@
+name: Self Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      version:
+        description: "Optional Fastdrop release version to test against (defaults to latest.txt)"
+        required: false
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional Fastdrop release version to test against (defaults to latest.txt)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-unit:
+    name: Lint & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check POSIX sh & bash syntax and ShellCheck
+        run: |
+          sh -n install.sh
+          bash -n install.sh
+          shellcheck -s sh install.sh
+          shellcheck tests/unit-test.sh
+
+      - name: Run unit tests (distro detection, prompts, checksums, fallbacks)
+        run: ./tests/unit-test.sh
+
+  test-linux:
+    name: Linux (${{ matrix.name }})
+    needs: [lint-and-unit]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 22.04 (.deb)
+            image: ubuntu:22.04
+            prep: "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates"
+          - name: Fedora 41 (.rpm)
+            image: fedora:41
+            prep: "dnf install -y curl ca-certificates"
+          - name: Arch Linux (.pkg.tar.zst)
+            image: archlinux:latest
+            prep: "pacman -Sy --noconfirm curl ca-certificates"
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install curl & CA certificates
+        run: ${{ matrix.prep }}
+
+      - name: Run install.sh --yes
+        env:
+          FASTDROP_VERSION: ${{ inputs.version }}
+        run: |
+          sh install.sh --yes
+          test -x /usr/bin/fastdrop
+          test -x /usr/bin/fastdrop-gui
+          /usr/bin/fastdrop --version
+
+  test-macos:
+    name: macOS (Homebrew & .app.zip fallback)
+    needs: [lint-and-unit]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test Homebrew branch
+        env:
+          FASTDROP_VERSION: ${{ inputs.version }}
+        run: |
+          sh install.sh --yes
+          brew list --cask fastdrop
+          test -d /Applications/Fastdrop.app
+          fastdrop --version
+
+      - name: Uninstall Homebrew cask before testing fallback
+        run: brew uninstall --cask fastdrop
+
+      - name: Test direct .app.zip fallback (--no-brew)
+        env:
+          FASTDROP_VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          sh install.sh --yes --no-brew --app-dir "$RUNNER_TEMP/Apps" --bin-dir "$RUNNER_TEMP/bin"
+          test -d "$RUNNER_TEMP/Apps/Fastdrop.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/Apps/Fastdrop.app"
+          test -L "$RUNNER_TEMP/bin/fastdrop"
+          "$RUNNER_TEMP/bin/fastdrop" --version
+
+  test-windows:
+    name: Windows (PowerShell & Git Bash, Scoop & .zip fallback)
+    needs: [lint-and-unit]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse-check install.ps1
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "install.ps1").Path,
+            [ref]$null,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+          Write-Host "PowerShell syntax OK: install.ps1"
+
+      - name: Test install.ps1 direct .zip fallback (-NoScoop)
+        shell: pwsh
+        env:
+          FASTDROP_VERSION: ${{ inputs.version }}
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "fastdrop-ps-zip"
+          .\install.ps1 -Yes -NoScoop -InstallDir $dest
+          if (-not (Test-Path (Join-Path $dest "fastdrop.exe"))) { throw "fastdrop.exe missing" }
+          if (-not (Test-Path (Join-Path $dest "fastdrop-gui.exe"))) { throw "fastdrop-gui.exe missing" }
+          & (Join-Path $dest "fastdrop.exe") --version
+
+      - name: Test install.sh under Windows Git Bash (.zip fallback)
+        shell: bash
+        env:
+          FASTDROP_VERSION: ${{ inputs.version }}
+        run: |
+          dest="$(cygpath -u "$RUNNER_TEMP")/fastdrop-bash-zip"
+          sh install.sh --yes --no-scoop --bin-dir "$dest"
+          test -f "$dest/fastdrop.exe"
+          test -f "$dest/fastdrop-gui.exe"
+          "$dest/fastdrop.exe" --version
+
+      - name: Install Scoop on runner
+        shell: pwsh
+        run: |
+          Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
+          $installer = Join-Path $env:RUNNER_TEMP "install-scoop.ps1"
+          Invoke-RestMethod -Uri "https://get.scoop.sh" -OutFile $installer
+          & $installer -RunAsAdmin
+          $scoopShims = Join-Path $env:USERPROFILE "scoop\shims"
+          Add-Content -Path $env:GITHUB_PATH -Value $scoopShims
+
+      - name: Test install.ps1 Scoop branch
+        shell: pwsh
+        env:
+          FASTDROP_VERSION: ${{ inputs.version }}
+        run: |
+          .\install.ps1 -Yes
+          & fastdrop --version
+
+      - name: Test install.sh under Windows Git Bash (Scoop branch)
+        shell: bash
+        env:
+          FASTDROP_VERSION: ${{ inputs.version }}
+        run: |
+          sh install.sh --yes
+          fastdrop --version
