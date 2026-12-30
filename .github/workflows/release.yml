@@ -34,13 +34,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Stage installer scripts & compute SHA256SUMS.txt
+      - name: Stage installer & uninstaller scripts & compute SHA256SUMS.txt
         run: |
           mkdir -p dist
-          cp install.sh install.ps1 dist/
+          cp install.sh install.ps1 uninstall.sh uninstall.ps1 dist/
           (
             cd dist
-            LC_ALL=C sha256sum install.sh install.ps1 > SHA256SUMS.txt
+            LC_ALL=C sha256sum install.sh install.ps1 uninstall.sh uninstall.ps1 > SHA256SUMS.txt
           )
           cat dist/SHA256SUMS.txt
 

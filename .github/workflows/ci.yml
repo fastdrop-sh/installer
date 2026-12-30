@@ -31,13 +31,15 @@ jobs:
 
       - name: Check POSIX sh & bash syntax and ShellCheck
         run: |
-          sh -n install.sh
-          bash -n install.sh
-          shellcheck -s sh install.sh
-          shellcheck tests/unit-test.sh
+          sh -n install.sh uninstall.sh
+          bash -n install.sh uninstall.sh
+          shellcheck -s sh install.sh uninstall.sh
+          shellcheck tests/unit-test.sh tests/uninstall-unit-test.sh
 
-      - name: Run unit tests (distro detection, prompts, checksums, fallbacks)
-        run: ./tests/unit-test.sh
+      - name: Run unit tests (install & uninstall across all platforms)
+        run: |
+          bash tests/unit-test.sh
+          bash tests/uninstall-unit-test.sh
 
   test-linux:
     name: Linux (${{ matrix.name }})
@@ -73,14 +75,24 @@ jobs:
           test -x /usr/bin/fastdrop-gui
           /usr/bin/fastdrop --version
 
+      - name: Run uninstall.sh --yes --delete-data
+        run: |
+          data_dir="/tmp/fastdrop-ci-data"
+          mkdir -p "$data_dir"
+          printf 'ci-test\n' > "$data_dir/test.marker"
+          FASTDROP_DATA_DIR="$data_dir" sh uninstall.sh --yes --delete-data
+          test ! -e /usr/bin/fastdrop
+          test ! -e /usr/bin/fastdrop-gui
+          test ! -d "$data_dir"
+
   test-macos:
-    name: macOS (Homebrew & .app.zip fallback)
+    name: macOS (Homebrew & .app.zip install + multi-install uninstall)
     needs: [lint-and-unit]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Test Homebrew branch
+      - name: Test Homebrew install branch
         env:
           FASTDROP_VERSION: ${{ inputs.version }}
         run: |
@@ -89,10 +101,7 @@ jobs:
           test -d /Applications/Fastdrop.app
           fastdrop --version
 
-      - name: Uninstall Homebrew cask before testing fallback
-        run: brew uninstall --cask fastdrop
-
-      - name: Test direct .app.zip fallback (--no-brew)
+      - name: Test direct .app.zip install branch alongside Homebrew (--no-brew)
         env:
           FASTDROP_VERSION: ${{ inputs.version }}
         run: |
@@ -103,27 +112,46 @@ jobs:
           test -L "$RUNNER_TEMP/bin/fastdrop"
           "$RUNNER_TEMP/bin/fastdrop" --version
 
+      - name: Test uninstall.sh removes both installations and FASTDROP_DATA_DIR
+        run: |
+          data_dir="$RUNNER_TEMP/fastdrop-ci-data"
+          mkdir -p "$data_dir"
+          printf 'ci-test\n' > "$data_dir/test.marker"
+          FASTDROP_DATA_DIR="$data_dir" sh uninstall.sh --yes --delete-data \
+            --app-dir "$RUNNER_TEMP/Apps" \
+            --bin-dir "$RUNNER_TEMP/bin"
+          if brew list --cask fastdrop >/dev/null 2>&1; then
+            echo "error: Homebrew cask fastdrop still installed" >&2
+            exit 1
+          fi
+          test ! -d /Applications/Fastdrop.app
+          test ! -d "$RUNNER_TEMP/Apps/Fastdrop.app"
+          test ! -L "$RUNNER_TEMP/bin/fastdrop"
+          test ! -d "$data_dir"
+
   test-windows:
-    name: Windows (PowerShell & Git Bash, Scoop & .zip fallback)
+    name: Windows (PowerShell & Git Bash, install + multi-install uninstall)
     needs: [lint-and-unit]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Parse-check install.ps1
+      - name: Parse-check install.ps1 and uninstall.ps1
         shell: pwsh
         run: |
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path "install.ps1").Path,
-            [ref]$null,
-            [ref]$errors
-          ) | Out-Null
-          if ($errors.Count -gt 0) {
-            $errors | ForEach-Object { Write-Error $_.Message }
-            exit 1
+          foreach ($file in @("install.ps1", "uninstall.ps1")) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $file).Path,
+              [ref]$null,
+              [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$file`: $($_.Message)" }
+              exit 1
+            }
+            Write-Host "PowerShell syntax OK: $file"
           }
-          Write-Host "PowerShell syntax OK: install.ps1"
 
       - name: Test install.ps1 direct .zip fallback (-NoScoop)
         shell: pwsh
@@ -172,3 +200,36 @@ jobs:
         run: |
           sh install.sh --yes
           fastdrop --version
+
+      - name: Test uninstall.ps1 removes Scoop, portable .zip dirs, shortcut and FASTDROP_DATA_DIR
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "fastdrop-ps-zip"
+          $bashDest = Join-Path $env:RUNNER_TEMP "fastdrop-bash-zip"
+          $dataDir = Join-Path $env:RUNNER_TEMP "fastdrop-ps-data"
+          New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+          Set-Content -Path (Join-Path $dataDir "test.marker") -Value "ci-test"
+          $env:FASTDROP_DATA_DIR = $dataDir
+          .\uninstall.ps1 -Yes -DeleteData -InstallDir $dest
+          if (Test-Path -LiteralPath $dest) { throw "portable dir still exists: $dest" }
+          if (Test-Path -LiteralPath $bashDest) { throw "bash portable dir still exists: $bashDest" }
+          if (Test-Path -LiteralPath $dataDir) { throw "data dir still exists: $dataDir" }
+          $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Fastdrop.lnk"
+          if (Test-Path -LiteralPath $shortcut) { throw "Start Menu shortcut still exists: $shortcut" }
+          $scoopList = (& scoop list fastdrop 2>$null | Out-String)
+          if ($scoopList -match '(?i)\bfastdrop\b') { throw "Scoop fastdrop still installed" }
+
+      - name: Test uninstall.sh under Windows Git Bash removes .zip install and data dir
+        shell: bash
+        env:
+          FASTDROP_VERSION: ${{ inputs.version }}
+        run: |
+          dest="$(cygpath -u "$RUNNER_TEMP")/fastdrop-bash-uninstall"
+          data_dir="$(cygpath -u "$RUNNER_TEMP")/fastdrop-bash-data"
+          sh install.sh --yes --no-scoop --bin-dir "$dest"
+          test -f "$dest/fastdrop.exe"
+          mkdir -p "$data_dir"
+          printf 'ci-test\n' > "$data_dir/test.marker"
+          FASTDROP_DATA_DIR="$data_dir" sh uninstall.sh --yes --delete-data --bin-dir "$dest"
+          test ! -d "$dest"
+          test ! -d "$data_dir"
